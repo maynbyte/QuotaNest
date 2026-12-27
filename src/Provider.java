@@ -52,10 +52,12 @@ final class Provider {
                 try(OutputStream stream=h.getOutputStream()){
                     stream.write(body.toString().getBytes(StandardCharsets.UTF_8));
                 }
-            } else if("api.anthropic.com".equals(h.getURL().getHost())){
-                h.setRequestProperty("x-api-key",key);
-                h.setRequestProperty("anthropic-version","2026-10-21");
-            } else h.setRequestProperty("Authorization","Bearer "+key);
+            } else if(key!=null && !key.isEmpty()){
+                if("api.anthropic.com".equals(h.getURL().getHost())){
+                    h.setRequestProperty("x-api-key",key);
+                    h.setRequestProperty("anthropic-version","2026-10-21");
+                } else h.setRequestProperty("Authorization","Bearer "+key);
+            }
             int code=h.getResponseCode();
             if(code!=200 && code!=201){
                 if(body!=null)throw new Problem("Code rejected. Start sign-in again and paste the new code within 10 minutes.");
@@ -70,9 +72,25 @@ final class Provider {
                     if(out.size()+n>2000000)throw new Problem("Report is too large to display.");
                     out.write(buffer,0,n);
                 }
-                return new JSONObject(out.toString("UTF-8"));
+                String text=out.toString("UTF-8").trim();
+                if(text.startsWith("["))return new JSONObject().put("trackers",new JSONArray(text));
+                return new JSONObject(text);
             }
         }finally{h.disconnect();}
+    }
+    static void validateFeedUrl(String url) throws Problem {
+        if(url==null)throw new Problem("Enter an HTTPS endpoint URL.");
+        String u=url.trim();
+        if(u.isEmpty()||u.length()>2048||u.matches(".*\\s.*"))throw new Problem("Enter a valid HTTPS endpoint URL without spaces.");
+        URI uri;
+        try{uri=URI.create(u);}catch(IllegalArgumentException e){throw new Problem("Enter a valid HTTPS endpoint URL.");}
+        if(!"https".equalsIgnoreCase(uri.getScheme())||uri.getHost()==null||uri.getHost().isEmpty())
+            throw new Problem("Auto-sync endpoints must use HTTPS.");
+        if(uri.getUserInfo()!=null)throw new Problem("Do not put credentials in the URL. Use the Bearer token option instead.");
+    }
+    static JSONObject fetchFeed(String url,String token) throws Exception {
+        validateFeedUrl(url);
+        return request(url.trim(),token,null);
     }
     static JSONObject limits(String p,String key,String project) throws Exception {
         if(p.equals("anthropic"))

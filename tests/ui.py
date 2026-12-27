@@ -7,7 +7,16 @@ with sync_playwright() as pw:
     page=browser.new_page(viewport={"width":390,"height":844},device_scale_factor=2,is_mobile=True,has_touch=True,timezone_id="Asia/Manila")
     errors=[]
     page.on("pageerror",lambda e:errors.append(str(e)))
-    page.add_init_script("""window.Native={load:()=>localStorage.snap||'',save:s=>{localStorage.snap=s;return true},connect:(id,p)=>window.awaiting=id,limits:()=>{},accept:()=>true,sync:id=>window.awaiting=id,forget:()=>{},open:()=>{}}""")
+    page.add_init_script("""window.Native={
+      load:()=>localStorage.snap||'',
+      save:s=>{localStorage.snap=s;return true},
+      connect:(id,p)=>window.awaiting=id,
+      connectFeed:(id,url,tok)=>{window.awaiting=id;window.lastFeed={url,tok};},
+      acceptFeed:(id,tok)=>true,
+      syncFeed:(id,url,tok)=>{window.awaiting=id;window.lastSync={url,tok};},
+      readClipboard:()=>window.mockClip||'',
+      limits:()=>{},accept:()=>true,sync:id=>window.awaiting=id,forget:()=>{},open:()=>{}
+    }""")
     page.set_default_timeout(3500)
     page.goto((Path('assets/index.html').absolute()).as_uri())
     def shot(name):
@@ -81,6 +90,44 @@ with sync_playwright() as pw:
     assert val('db.rows.length')==1
     val("state.rows[0].next=Date.now()-1;tick()")
     assert val('db.rows[0].used')==0
+    # Smart Share / Import flow: updates existing Codex Weekly + creates new Codex 5-hour limit
+    val("""onSharedText('Codex /status\\n5h limit: 64% left (resets in 2h 15m)\\nWeekly: 82% left (resets in 3d)')""")
+    widths()
+    assert val('importState.entries.length')==2
+    click('applyImport')
+    assert val('db.rows.length')==2
+    assert val("db.rows.find(r=>r.label==='Weekly').used")==18
+    assert val("db.rows.find(r=>r.label==='5-hour limit').used")==36
+    # Clipboard Smart Paste flow
+    click('smartImport')
+    val("window.mockClip='Cursor Pro Plan\\n$12.50 / $20.00 included usage\\nResets in 5 days'")
+    click('pasteClip')
+    assert val('importState.entries.length')==1
+    click('applyImport')
+    assert val("db.rows.find(r=>r.p==='cursor').used")==12.5
+    click('back')
+    # Auto-sync URL subscription flow
+    click('add')
+    click('manual','claude')
+    click('subMode','feed')
+    widths()
+    page.fill('#label','Session')
+    page.fill('#feedUrl','https://quota.example.com/claude.json')
+    page.fill('#feedKey','claude-5h')
+    page.select_option('#feedAuth','bearer')
+    click('connectFeed')
+    assert val('window.lastFeed.url')=='https://quota.example.com/claude.json' and val('window.lastFeed.tok') is True
+    val("""received(window.awaiting,JSON.stringify({trackers:[{key:'claude-5h',remaining_percent:70,cycle:'five',reset_in_seconds:3600,details:{Plan:'Max'}}]}),'')""")
+    assert val("db.rows.find(r=>r.p==='claude').used")==30
+    assert val("db.rows.find(r=>r.p==='claude').live") is True
+    # Trigger live refresh of auto-sync subscription
+    page.locator('button.card',has_text='Claude').first.click()
+    click('sync')
+    assert val('window.lastSync.url')=='https://quota.example.com/claude.json'
+    val("""received(window.awaiting,JSON.stringify({trackers:[{key:'claude-5h',remaining_percent:55,cycle:'five',reset_in_seconds:3000}]}),'')""")
+    assert val("db.rows.find(r=>r.p==='claude').used")==45
+    click('back')
+    # XSS safety check
     click('add')
     click('manual','custom')
     page.fill('#label','<img src=x onerror="throw 1">')

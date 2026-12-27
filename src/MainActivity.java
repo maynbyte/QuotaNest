@@ -28,9 +28,11 @@ public class MainActivity extends Activity {
     SharedPreferences prefs;
     WebView web;
     boolean ready;
+    volatile String pendingShare;
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         prefs=getSharedPreferences("usage",MODE_PRIVATE);
+        captureShare(getIntent());
         web=new WebView(this);
         web.setSaveEnabled(false);
         web.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
@@ -64,11 +66,37 @@ public class MainActivity extends Activity {
                 }
                 return new WebResourceResponse("text/plain","UTF-8",new ByteArrayInputStream(new byte[0]));
             }
-            @Override public void onPageFinished(WebView v,String url){ready=true;}
+            @Override public void onPageFinished(WebView v,String url){
+                ready=true;
+                String shared=pendingShare;
+                if(shared!=null){pendingShare=null;deliverShare(shared);}
+            }
         });
         web.addJavascriptInterface(new Bridge(),"Native");
         setContentView(host);
         web.loadUrl(ROOT+"index.html");
+    }
+    @Override protected void onNewIntent(Intent intent){
+        super.onNewIntent(intent);
+        setIntent(intent);
+        captureShare(intent);
+        if(ready && pendingShare!=null){
+            String shared=pendingShare;pendingShare=null;
+            deliverShare(shared);
+        }
+    }
+    void captureShare(Intent intent){
+        if(intent==null||!Intent.ACTION_SEND.equals(intent.getAction()))return;
+        CharSequence seq=intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        if(seq==null)return;
+        String text=seq.toString().trim();
+        if(text.isEmpty())return;
+        if(text.length()>20000)text=text.substring(0,20000);
+        pendingShare=text;
+    }
+    void deliverShare(String text){
+        String script="window.onSharedText && onSharedText("+JSONObject.quote(text)+")";
+        runOnUiThread(()->{if(!isFinishing()&&!isDestroyed())web.evaluateJavascript(script,null);});
     }
     @Override protected void onResume(){
         super.onResume();
@@ -113,19 +141,59 @@ public class MainActivity extends Activity {
             return json.length()<2000000 && prefs.edit().putString("state",json).commit();
         }
         @JavascriptInterface public void open(String p){runOnUiThread(()->browser(Provider.dashboard(p)));}
+        @JavascriptInterface public String readClipboard(){
+            final String[] result={""};
+            CountDownLatch latch=new CountDownLatch(1);
+            runOnUiThread(()->{
+                try{
+                    ClipboardManager cm=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+                    if(cm!=null && cm.hasPrimaryClip()){
+                        ClipData clip=cm.getPrimaryClip();
+                        if(clip!=null && clip.getItemCount()>0){
+                            CharSequence cs=clip.getItemAt(0).coerceToText(MainActivity.this);
+                            if(cs!=null){
+                                String s=cs.toString();
+                                result[0]=s.length()>20000?s.substring(0,20000):s;
+                            }
+                        }
+                    }
+                }catch(Exception ignored){}
+                finally{latch.countDown();}
+            });
+            try{latch.await(600,TimeUnit.MILLISECONDS);}catch(InterruptedException ignored){}
+            return result[0];
+        }
         @JavascriptInterface public void connect(String id,String p,boolean oauth){
             if(!valid(id)||oauth&&!p.equals("router"))return;
             runOnUiThread(()->prompt(id,p,oauth));
+        }
+        @JavascriptInterface public void connectFeed(String id,String url,boolean withToken){
+            if(!valid(id))return;
+            try{Provider.validateFeedUrl(url);}
+            catch(Provider.Problem e){respond(id,null,e.getMessage());return;}
+            if(withToken)runOnUiThread(()->promptFeedToken(id,url.trim()));
+            else fetchFeed(id,url.trim(),null,false);
         }
         @JavascriptInterface public boolean accept(String id,String p){
             String tag=p+"_"+id;
             String sealed=pending.remove(tag);
             return sealed!=null && prefs.edit().putString(tag,sealed).commit();
         }
+        @JavascriptInterface public boolean acceptFeed(String id,boolean hasToken){
+            if(!valid(id))return false;
+            String tag="feed_"+id;
+            if(!hasToken){
+                pending.remove(tag);
+                return prefs.edit().remove(tag).commit();
+            }
+            String sealed=pending.remove(tag);
+            return sealed!=null && prefs.edit().putString(tag,sealed).commit();
+        }
         @JavascriptInterface public void forget(String id,String p){
             if(!valid(id))return;
             pending.remove(p+"_"+id);
-            prefs.edit().remove(p+"_"+id).commit();
+            pending.remove("feed_"+id);
+            prefs.edit().remove(p+"_"+id).remove("feed_"+id).commit();
         }
         @JavascriptInterface public void limits(String id,String p,String project){
             if(!valid(id)||!("openai".equals(p)||"anthropic".equals(p)))return;
@@ -141,6 +209,30 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void sync(String id,String p){
             if(valid(id))fetch(id,p,null,null);
         }
+        @JavascriptInterface public void syncFeed(String id,String url,boolean hasToken){
+            if(valid(id))fetchFeed(id,url,null,hasToken);
+        }
+    }
+    void promptFeedToken(String id,String url){
+        EditText input=new EditText(this);
+        input.setSingleLine(true);
+        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setHint("Bearer token");
+        FrameLayout box=new FrameLayout(this);int pad=(int)(getResources().getDisplayMetrics().density*20);
+        box.setPadding(pad,0,pad,0);box.addView(input);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Auto-sync token")
+            .setMessage("The Bearer token will be encrypted with Android Keystore and sent only to your selected HTTPS endpoint.")
+            .setView(box).setPositiveButton("Connect",null)
+            .setNegativeButton("Cancel",(d,i)->respond(id,null,"cancel"))
+            .setOnCancelListener(d->respond(id,null,"cancel")).create();
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String val=input.getText().toString().trim();
+            if(!val.matches("[!-~]{4,2048}")){input.setError("Paste a valid token without spaces.");return;}
+            input.setText("");dialog.dismiss();fetchFeed(id,url,val,true);
+        });
     }
     void prompt(String id,String p,boolean oauth) {
         String name;
@@ -190,6 +282,20 @@ public class MainActivity extends Activity {
             catch(IOException e){respond(id,null,"Cannot reach the provider. Check your connection and retry.");}
             catch(JSONException e){respond(id,null,"Unexpected provider report. Please retry later.");}
             catch(Exception e){respond(id,null,"Could not access the protected key. Reconnect this account.");}
+        });
+    }
+    void fetchFeed(String id,String url,String newToken,boolean hasToken){
+        pool.execute(()->{
+            String tag="feed_"+id;
+            try{
+                String token=newToken!=null?newToken:(hasToken?unlock(tag):null);
+                JSONObject report=Provider.fetchFeed(url,token);
+                if(newToken!=null)pending.put(tag,seal(tag,newToken));
+                respond(id,report,"");
+            }catch(Provider.Problem e){respond(id,null,e.getMessage());}
+            catch(IOException e){respond(id,null,"Cannot reach the auto-sync endpoint. Check the URL and connection.");}
+            catch(JSONException e){respond(id,null,"Endpoint did not return valid JSON. Check the response format.");}
+            catch(Exception e){respond(id,null,"Could not access the saved token. Reconnect this tracker.");}
         });
     }
     void respond(String id,JSONObject report,String err){

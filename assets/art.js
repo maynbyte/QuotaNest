@@ -10,7 +10,8 @@ const paths={
  link:'M10 13a5 5 0 0 1 1-6l3-3a5 5 0 1 1 7 7l-3 3m-4-3a5 5 0 0 1-1 6l-3 3a5 5 0 1 1-7-7l3-3',
  out:'M14 4h6v6M20 4l-9 9M10 5H5v14h14v-5',
  lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
- check:'M4 12l5 5L20 6',bell:'M5 9a7 7 0 0 1 14 0v5l2 3H3l2-3zM10 21h4'
+ check:'M4 12l5 5L20 6',bell:'M5 9a7 7 0 0 1 14 0v5l2 3H3l2-3zM10 21h4',
+ clip:'M9 4h6a1 1 0 0 1 1 1v2H8V5a1 1 0 0 1 1-1zM8 6H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2M9 12h6M9 16h4'
 };
 function ic(name,size=20){return `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[name]}"/></svg>`}
 function brand(){return '<svg width="31" height="31" viewBox="0 0 36 36"><rect width="36" height="36" rx="11" fill="#5845e6"/><circle cx="18" cy="18" r="10" stroke="white" stroke-width="4" fill="none"/><path d="M17 17L28 28" stroke="#87f1cc" stroke-width="5"/></svg>'}

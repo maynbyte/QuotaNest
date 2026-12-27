@@ -17,3 +17,5 @@ label{display:block;margin:16px 0 6px;font-size:13px;font-weight:600}input,selec
 @media(max-width:355px){#app{padding-left:13px;padding-right:13px}.box,.card{padding:14px}.list{padding:0 13px}.logo{margin-right:8px}.hero{padding:17px}.percent{font-size:18px}.caption{font-size:11px}.hero .copy{width:75%}.orbit{right:-9%}}
 @media(min-width:500px){.orbit{width:38%;right:1%}.hero{padding:28px}}
 #toast{pointer-events:none}
+textarea{width:100%;min-height:112px;padding:12px;background:var(--paper);border-radius:13px;border:1px solid #d4d6e5;font:inherit;font-size:14px;color:inherit;outline-color:var(--purple);resize:vertical;display:block}
+.code{display:block;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0 12px;overflow-wrap:anywhere;white-space:pre-wrap;color:var(--ink)}
