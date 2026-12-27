@@ -1,0 +1,21 @@
+# Build outputs
+out/
+*.apk
+*.ap_
+*.dex
+*.class
+
+# Signing keystores and local secrets
+*.p12
+*.keystore
+*.jks
+.env
+.env.*
+
+# Python / tests
+__pycache__/
+*.py[cod]
+
+# OS / editor files
+.DS_Store
+Thumbs.db
