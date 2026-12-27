@@ -8,7 +8,23 @@ Open **Try demo** for a temporary dashboard. Exit the demo to start your own dat
 
 ### Subscriptions
 
-Choose ChatGPT, Codex, Claude, Gemini, Antigravity, Copilot, Cursor or Other provider. These are manually updated counters. Open the provider’s dashboard or settings to find the amount used or left. You can paste a single percentage such as “72% left”. Choose a date in device time and a schedule. Create multiple trackers for different windows or model groups.
+Choose ChatGPT, Codex, Claude, Gemini, Antigravity, Copilot, Cursor or Other provider. Because consumer AI subscriptions do not expose an official public usage API, QuotaNest supports three ways to track them:
+
+1. **Smart Share & Clipboard Paste** — Select usage text in your browser or CLI (for example Codex `/status`, Claude `Settings → Usage`, GitHub Copilot billing, or Cursor dashboard) and choose **Share → QuotaNest**, or copy it and tap **Smart import** / **Paste from clipboard**. QuotaNest extracts usage percentages, ratios, currency amounts, and reset timestamps/countdowns across one or multiple windows at once.
+2. **Automatic JSON Sync (`Auto-sync URL`)** — Switch a subscription tracker to **Auto-sync URL** and point it to your own HTTPS JSON endpoint (with an optional Bearer token encrypted in Android Keystore). QuotaNest polls the endpoint automatically every 5 minutes while open, on resume, and on manual refresh—just like connected API accounts.
+   - Single-tracker JSON example:
+     ```json
+     {"used": 42, "limit": 100, "unit": "percent", "cycle": "five", "resets_at": "2026-12-27T18:00:00Z"}
+     ```
+   - Multi-tracker JSON example (select an entry via **Entry key**):
+     ```json
+     {"trackers": [
+       {"key": "codex-5h", "provider": "codex", "label": "5-hour limit", "remaining_percent": 64, "cycle": "five", "reset_in_seconds": 7200},
+       {"key": "codex-weekly", "provider": "codex", "label": "Weekly", "used_percent": 28, "cycle": "weekly", "resets_at": "2027-01-01T00:00:00Z"}
+     ]}
+     ```
+   - Accepted usage fields: `used`, `remaining`/`left` (with `limit`), `used_percent`/`percent_used`, or `remaining_percent`/`percent_left`. Optional fields: `unit`, `limit`, `cycle`, `resets_at`/`reset_at`/`next`, `reset_in_seconds`, `label`, `details`, and `balance`.
+3. **Manual entry** — Enter or paste a single reading (such as `72% left`) and a scheduled reset in device time.
 
 A scheduled manual reset clears local usage when the app next runs or while it is open. Use One time for windows that restart with the next request. Fixed schedules cannot reproduce a rolling limit. Use a single tracker for a shared quota to avoid duplicate entries. No background service or push notifications are included.
 
@@ -23,7 +39,7 @@ Monthly token budgets are optional personal targets. They have no effect on prov
 
 ## Privacy and keys
 
-No app server, tracking SDK, password entry or session-cookie import is used. Only use API keys you are authorized to use on this device. Admin credentials have broad privileges. Do not send them in chat or enter them as tracker labels. Enter them only in the Android credential dialog on a trusted phone. The app stores each key with AES-GCM using Android Keystore. Ordinary usage and up to 240 history entries live in private app preferences. Android backup is disabled. Removing a connection erases the local credential and tracker history. Revoke unwanted keys on the provider site. Clearing app storage or uninstalling removes local data.
+No app server, tracking SDK, password entry or session-cookie import is used. Only use API keys or auto-sync endpoints you are authorized to use on this device. Admin credentials have broad privileges. Do not send them in chat or enter them as tracker labels. Enter them only in the Android credential dialog on a trusted phone. The app stores each API key and optional auto-sync Bearer token with AES-GCM using Android Keystore. Auto-sync endpoints require HTTPS. Ordinary usage and up to 240 history entries live in private app preferences. Android backup is disabled. Removing a connection or tracker erases its local credential and tracker history. Revoke unwanted keys on the provider site. Clearing app storage or uninstalling removes local data.
 
 ## Build
 

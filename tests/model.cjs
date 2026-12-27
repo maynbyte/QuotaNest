@@ -45,5 +45,58 @@ vm.runInContext(fs.readFileSync('assets/model.js','utf8')+'\n('+function test(){
  assert.throws(()=>readAmount('-7','messages','used',100,0));
  assert.throws(()=>readAmount('11.5','tokens','used',100,0));
  assert.throws(()=>readAmount('14','credits','left',null,0));
- console.log('Report, manual input and rollover checks passed');
+ // Auto-sync JSON feed report tests
+ const feedSingle=parseFeedReport({p:'claude',label:'5-hour limit',feedUrl:'https://example.com/q.json'},{remaining_percent:36,cycle:'five',reset_in_seconds:5400,details:{Plan:'Pro'}},now);
+ assert.equal(feedSingle.used,64);
+ assert.equal(feedSingle.limit,100);
+ assert.equal(feedSingle.unit,'percent');
+ assert.equal(feedSingle.cycle,'five');
+ assert.equal(feedSingle.next,now+5400000);
+ assert.equal(feedSingle.extra[0][0],'Plan');
+ const multi={trackers:[
+  {key:'codex-5h',provider:'codex',label:'5-hour limit',used:25,limit:100,unit:'percent',resets_at:'2026-12-27T17:00:00Z'},
+  {key:'cursor-pro',provider:'cursor',label:'Monthly',remaining:7.5,limit:20,unit:'USD',cycle:'monthly',resets_at:1798761600}
+ ]};
+ const feedKeyed=parseFeedReport({p:'cursor',feedKey:'cursor-pro',feedUrl:'https://example.com/all.json'},multi,now);
+ assert.equal(feedKeyed.used,12.5);
+ assert.equal(feedKeyed.limit,20);
+ assert.equal(feedKeyed.unit,'USD');
+ assert.equal(feedKeyed.next,1798761600000);
+ assert.throws(()=>parseFeedReport({p:'custom',feedUrl:'https://example.com/all.json'},multi,now));
+ assert.throws(()=>parseFeedReport({p:'codex',feedUrl:'https://example.com/q.json'},{remaining:10,unit:'requests'},now));
+ // Smart share/paste parser tests
+ const codexText='Codex /status\n5h limit: 64% left (resets in 2h 15m)\nWeekly limit: 82% remaining (resets Jan 3, 2027 at 9:00 AM)';
+ const parsedCodex=parseSmartText(codexText,now);
+ assert.equal(parsedCodex.provider,'codex');
+ assert.equal(parsedCodex.entries.length,2);
+ assert.equal(parsedCodex.entries[0].used,36);
+ assert.equal(parsedCodex.entries[0].label,'5-hour limit');
+ assert.equal(parsedCodex.entries[0].next,now+(2*60+15)*60000);
+ assert.equal(parsedCodex.entries[1].used,18);
+ assert.equal(parsedCodex.entries[1].label,'Weekly');
+ assert.equal(parsedCodex.entries[1].cycle,'weekly');
+ assert.ok(parsedCodex.entries[1].next>now);
+ const claudeText='Claude Settings\nCurrent session\n45% used\nResets in 3 hr, 12 min\n\nWeekly limits\n62% used\nResets Thu 4:00 PM';
+ const parsedClaude=parseSmartText(claudeText,now);
+ assert.equal(parsedClaude.provider,'claude');
+ assert.equal(parsedClaude.entries.length,2);
+ assert.equal(parsedClaude.entries[0].used,45);
+ assert.equal(parsedClaude.entries[0].next,now+(3*60+12)*60000);
+ assert.equal(parsedClaude.entries[1].used,62);
+ assert.ok(parsedClaude.entries[1].next>now);
+ const copilotText='GitHub Copilot\nPremium requests\n142 / 300 requests used\nResets on Jan 1, 2027';
+ const parsedCopilot=parseSmartText(copilotText,now);
+ assert.equal(parsedCopilot.provider,'copilot');
+ assert.equal(parsedCopilot.entries.length,1);
+ assert.equal(parsedCopilot.entries[0].used,142);
+ assert.equal(parsedCopilot.entries[0].limit,300);
+ assert.equal(parsedCopilot.entries[0].unit,'requests');
+ const cursorText='Cursor Pro Plan\n$12.40 / $20.00 included usage\nResets in 11 days';
+ const parsedCursor=parseSmartText(cursorText,now);
+ assert.equal(parsedCursor.provider,'cursor');
+ assert.equal(parsedCursor.entries[0].used,12.4);
+ assert.equal(parsedCursor.entries[0].limit,20);
+ assert.equal(parsedCursor.entries[0].unit,'USD');
+ assert.equal(parsedCursor.entries[0].next,now+11*86400000);
+ console.log('Report, feed sync, smart import, manual input and rollover checks passed');
 }.toString()+')()',ctx);

@@ -4,9 +4,12 @@ const esc=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').rep
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,9);
 const db=JSON.parse(Native.load()||'{"rows":[],"history":[]}');
 let rateData=null;
-let demo=false,state=db,screen='home',tab='home',focusId='',group='manual',selected='',pending=null,timer;
+let demo=false,state=db,screen='home',tab='home',focusId='',group='manual',subMode='manual',selected='',pending=null,timer;
+let importState={text:'',targetId:'',fallback:'',entries:[],choices:[]};
 const busy=new Set();
 const apiTokens=p=>p==='openai'||p==='anthropic';
+const isFeed=r=>Boolean(r&&r.feedUrl);
+const feedHost=u=>{try{return new URL(u).host}catch(e){return String(u||'')}};
 const title=r=>r.p==='custom'?r.label:providers[r.p][0];
 const caption=r=>r.p==='custom'?units[r.unit]:r.label||({router:'Key spending',deep:'Account balance',openai:'Monthly tokens',anthropic:'Monthly tokens'}[r.p]||units[r.unit]);
 const full=r=>title(r)+(r.p==='custom'?'':' · '+caption(r));
@@ -49,18 +52,18 @@ const heading=(t,d='')=>`<div class="top"><h1>${esc(t)}</h1>${d?`<p>${esc(d)}</p
 const empty=(i,h,d)=>`<div class="box empty">${ic(i,30)}<h3>${h}</h3><p>${d}</p></div>`;
 const count=t=>`<span data-count="${t}">${countdown(t)}</span>`;
 function header(){
-  return `<header><div class="word row">${brand()}QuotaNest</div><div class="row end">${state.rows.some(r=>r.live)?iconBtn('refresh','refresh','Refresh connected accounts',busy.size?'spin':''):''}${iconBtn('help','info','About usage and privacy')}</div></header>`+
+  return `<header><div class="word row">${brand()}QuotaNest</div><div class="row end">${!demo?iconBtn('smartImport','clip','Smart import from text or clipboard'):''}${state.rows.some(r=>r.live)?iconBtn('refresh','refresh','Refresh connected accounts',busy.size?'spin':''):''}${iconBtn('help','info','About usage and privacy')}</div></header>`+
     (demo?`<div class="demo"><b>Sample data</b>${button('exit','Exit demo','','text')}</div>`:'');
 }
 const bar=t=>`<header>${iconBtn('back','back','Go back','start')}<h2 class="pageTitle">${esc(t)}</h2></header>`;
 const nav=()=>`<nav>${[['home','Overview'],['clock','Resets'],['history','Activity']].map(([k,l])=>`<button data-do="tab" data-v="${k}" class="${tab===k?'on':''}"><div>${ic(k,21)}</div>${l}</button>`).join('')}</nav>`;
 function list(ps,action){
-  return `<div class="box list">${ps.map(p=>`<button class="item" data-do="${action}" data-v="${p}">${logo(p)}<div class="grow"><h3>${providers[p][0]}</h3><p>${apiTokens(p)?'Token usage · Admin key':p==='router'?'Key spending · Sign in or use a key':p==='deep'?'Balance · API key':p==='custom'?'Set a custom allowance':p==='antigravity'?'Model quotas':p==='copilot'?'Credits or requests':p==='cursor'?'Usage or spending':'Session or weekly limits'}</p></div>${ic('next',18)}</button>`).join('')}</div>`;
+  return `<div class="box list">${ps.map(p=>`<button class="item" data-do="${action}" data-v="${p}">${logo(p)}<div class="grow"><h3>${providers[p][0]}</h3><p>${apiTokens(p)?'Token usage · Admin key':p==='router'?'Key spending · Sign in or use a key':p==='deep'?'Balance · API key':p==='custom'?'Set a custom allowance or JSON feed':p==='antigravity'?'Model quotas · Smart paste or JSON sync':p==='copilot'?'Credits or requests · Smart paste or JSON sync':p==='cursor'?'Usage or spending · Smart paste or JSON sync':'Session or weekly · Smart paste or JSON sync'}</p></div>${ic('next',18)}</button>`).join('')}</div>`;
 }
 function intro(){
   return `<section class="hero">${orbit()}<div class="copy"><div class="eyebrow">Usage tracker</div><h1>Know your<br>AI limits.</h1><p>See what’s left and when your limits reset.</p>${button('add','Add provider','plus','mint')}</div></section>
     <div class="title"><h2>Connect an API</h2>${button('demo','Try demo','','text')}</div>${list(linked,'api')}
-    <div class="title"><h2>Track a subscription</h2><span class="tag">Manual</span></div>
+    <div class="title"><h2>Track a subscription</h2>${button('smartImport','Smart import','clip','text')}</div>
     ${list(personal,'manual')}`;
 }
 function meter(r){
@@ -71,7 +74,7 @@ function meter(r){
 function card(r){
   let n=ratio(r),isOld=stale(r);
   return `<button class="card" data-do="detail" data-v="${r.id}">
-  <div class="row">${logo(r.p)}<div class="grow"><h3>${esc(title(r))}</h3><div class="small">${r.live?'<i class="dot"></i>':''}${esc(caption(r))} · ${r.live?'API':'Manual'}</div></div>
+  <div class="row">${logo(r.p)}<div class="grow"><h3>${esc(title(r))}</h3><div class="small">${r.live?'<i class="dot"></i>':''}${esc(caption(r))} · ${r.live?(isFeed(r)?'Auto':'API'):'Manual'}</div></div>
   <strong class="percent ${n>=100?'bad':n>=80?'warn':''}">${isOld?'—':capped(r)?pct(r):ic('next')}</strong></div>
   ${isOld?'':meter(r)}
   <div class="between capline ${!capped(r)||isOld?'extra':''}"><span class="caption">${esc(isOld?'Previous window':r.unit==='percent'?num(+(100-r.used).toFixed(5))+'% left':summary(r))}</span>
@@ -90,17 +93,17 @@ function schedule(){
   let items=upcoming(),due=state.rows.filter(stale);
   return heading('Reset schedule','Times are shown in your device’s time zone.')+
    (due.length?note('Previous reporting window ended. Refresh to load the new usage.')+due.map(card).join(''):'')+
-   (items.length?items.map(r=>`<button class="card" data-do="detail" data-v="${r.id}"><div class="between"><b>${stamp(r.next)}</b><span class="tag">${count(r.next)}</span></div><div class="row spaced">${logo(r.p)}<div class="grow"><h3>${esc(full(r))}</h3><p>${cycles[r.cycle]} · ${r.live?(apiTokens(r.p)?(capped(r)?'Personal budget':'Reporting period'):'Key limit'):'Manual schedule'}</p></div>${ic('next')}</div></button>`).join(''):empty('clock','No upcoming resets','Choose a reset date when you add or edit a tracker.'))+
+   (items.length?items.map(r=>`<button class="card" data-do="detail" data-v="${r.id}"><div class="between"><b>${stamp(r.next)}</b><span class="tag">${count(r.next)}</span></div><div class="row spaced">${logo(r.p)}<div class="grow"><h3>${esc(full(r))}</h3><p>${cycles[r.cycle]} · ${r.live?(isFeed(r)?'Auto sync':apiTokens(r.p)?(capped(r)?'Personal budget':'Reporting period'):'Key limit'):'Manual schedule'}</p></div>${ic('next')}</div></button>`).join(''):empty('clock','No upcoming resets','Choose a reset date when you add or edit a tracker.'))+
    (demo?'':button('add','Add provider','plus','secondary'));
 }
 function events(h){
-  return h.length?`<div class="box list">${h.map(e=>`<div class="event">${logo(e.p)}<div class="grow"><b>${esc(e.name)}</b><p>${esc(e.action)} · ${esc(e.value)}</p><small>${stamp(e.at)}</small></div></div>`).join('')}</div>`:empty('history','No activity yet','Manual updates, resets and changes in API usage will appear here.');
+  return h.length?`<div class="box list">${h.map(e=>`<div class="event">${logo(e.p)}<div class="grow"><b>${esc(e.name)}</b><p>${esc(e.action)} · ${esc(e.value)}</p><small>${stamp(e.at)}</small></div></div>`).join('')}</div>`:empty('history','No activity yet','Manual updates, smart imports, resets and synced usage will appear here.');
 }
 function activity(){return heading('Activity','Recent changes on this device.')+events(state.history)}
 function picker(){
  return bar('Add provider')+heading('How do you use AI?')+
  `<div class="segment">${button('group','Subscription','',''+(group==='manual'?'on':''),'manual')}${button('group','API account','',group==='api'?'on':'','api')}</div>`+
- (group==='manual'?`<p class="top">Enter the usage shown in your plan. Create a separate tracker for each limit.</p>${list(personal,'manual')}`:`<p class="top">Connect directly to a reporting API. Your subscription is tracked separately.</p>${list(linked,'api')}`);
+ (group==='manual'?`<p class="top">Track a consumer plan with Smart Share/Paste or an automatic HTTPS JSON endpoint.</p>${!demo?button('smartImport','Smart import from clipboard / text','clip','secondary'):''}${list(personal,'manual')}`:`<p class="top">Connect directly to a reporting API. Your subscription is tracked separately.</p>${list(linked,'api')}`);
 }
 function profile(p,sub){
  return `<div class="row">${logo(p)}<div class="grow"><h2>${esc(providers[p][0])}</h2><p>${esc(sub)}</p></div></div>`;
@@ -122,48 +125,92 @@ function apiForm(r){
  '<div id="connectStatus" role="status" class="hint"></div>';
 }
 function manualForm(r){
- const p=r?r.p:selected,u=r?r.unit:'percent',cy=r?r.cycle:'none';
- return bar(r?'Edit tracker':'Track a subscription')+`<div class="box">${profile(p,'Manual tracking')}<p class="extra">${providers[p][2]}</p>${dashboard(p)}</div>`+
- input('label',p==='custom'?'Provider name':'Limit label',r?r.label:'',p==='custom'?'e.g. My AI':'e.g. 5-hour limit or Weekly','maxlength="40"')+
- select('unit','Measure usage in',units,u)+
- `<div id="limits" ${u==='percent'?'hidden':''}>${input('limit','Limit (optional)',r&&u!=='percent'&&r.limit!=null?r.limit:'','No fixed limit','inputmode="decimal"')}</div>`+
- select('mode','Value shown by provider',{used:'Used',left:'Remaining'},'used')+
- input('used','Current amount',r?r.used:'','0','inputmode="decimal" maxlength="80"')+
- `<p class="hint" id="pctHint" ${u==='percent'?'':'hidden'}>You can also paste a single value like “74% left”.</p>`+
- select('cycle','Reset schedule',cycles,cy)+
- `<div id="schedule" ${cy==='none'?'hidden':''}>${input('when','Next reset · Device time',r&&r.next?inputTime(r.next):'','','type="datetime-local"')}
- <p class="hint">Use the time from your provider. Scheduled resets set local usage to zero. Choose One time for a window that restarts with your first prompt.</p></div>`+
- button('saveManual',r?'Save changes':'Add tracker','check','primary spaced');
+ const p=r?r.p:selected,u=r?r.unit:'percent',cy=r?r.cycle:'none',auto=subMode==='feed';
+ return bar(r?'Edit tracker':'Track a subscription')+
+ `<div class="segment">${button('subMode','Manual / Smart','',auto?'':'on','manual')}${button('subMode','Auto-sync URL','',auto?'on':'','feed')}</div>`+
+ (auto?
+  `<div class="box">${profile(p,'Automatic JSON sync')}<p class="extra">Poll your own HTTPS JSON endpoint every 5 minutes while open and on resume, just like an API account.</p>${dashboard(p)}</div>`+
+  input('label',p==='custom'?'Provider name':'Limit label (optional)',r?r.label:'',p==='custom'?'e.g. My AI':'e.g. 5-hour limit or Weekly','maxlength="40"')+
+  input('feedUrl','HTTPS JSON endpoint URL',r&&r.feedUrl?r.feedUrl:'','https://your-host.example/quota.json','type="url" inputmode="url" maxlength="2048"')+
+  input('feedKey','Entry key (optional)',r&&r.feedKey?r.feedKey:'','e.g. codex-5h (for multi-tracker JSON)','maxlength="60"')+
+  select('feedAuth','Endpoint authentication',{none:'No token',bearer:'Bearer token (Keystore encrypted)'},r&&r.hasToken?'bearer':'none')+
+  `<p class="hint">Expected JSON object (or array under <code>"trackers"</code>):</p><code class="code">{"used":42,"limit":100,"unit":"percent","cycle":"five","resets_at":"2026-12-27T18:00:00Z"}</code>`+
+  note('Optional Bearer tokens are encrypted with Android Keystore and sent only to your HTTPS endpoint.','lock')+
+  (r&&isFeed(r)?button('saveFeed','Save & sync','check','primary spaced')+(r.hasToken?button('replaceFeedToken','Replace Bearer token','lock','secondary'):''):button('connectFeed','Connect & sync','link','primary spaced'))+
+  '<div id="connectStatus" role="status" class="hint"></div>'
+ :
+  `<div class="box">${profile(p,'Manual or Smart paste')}<p class="extra">${providers[p][2]}</p>${dashboard(p)}${!demo?button('smartImport','Smart import from clipboard / text','clip','text'):''}</div>`+
+  input('label',p==='custom'?'Provider name':'Limit label',r?r.label:'',p==='custom'?'e.g. My AI':'e.g. 5-hour limit or Weekly','maxlength="40"')+
+  select('unit','Measure usage in',units,u)+
+  `<div id="limits" ${u==='percent'?'hidden':''}>${input('limit','Limit (optional)',r&&u!=='percent'&&r.limit!=null?r.limit:'','No fixed limit','inputmode="decimal"')}</div>`+
+  select('mode','Value shown by provider',{used:'Used',left:'Remaining'},'used')+
+  input('used','Current amount',r?r.used:'','0','inputmode="decimal" maxlength="80"')+
+  `<p class="hint" id="pctHint" ${u==='percent'?'':'hidden'}>You can also paste a single value like “74% left”.</p>`+
+  select('cycle','Reset schedule',cycles,cy)+
+  `<div id="schedule" ${cy==='none'?'hidden':''}>${input('when','Next reset · Device time',r&&r.next?inputTime(r.next):'','','type="datetime-local"')}
+  <p class="hint">Use the time from your provider. Scheduled resets set local usage to zero. Choose One time for a window that restarts with your first prompt.</p></div>`+
+  button('saveManual',r?'Save changes':'Add tracker','check','primary spaced'));
 }
 function detail(r){
- let old=stale(r),n=ratio(r),rest=capped(r)?+(r.limit-r.used).toFixed(6):null;
+ let old=stale(r),n=ratio(r),rest=capped(r)?+(r.limit-r.used).toFixed(6):null,feed=isFeed(r);
  return bar('Tracker details')+`<div class="box"><div class="row">${logo(r.p)}<div class="grow"><h2>${esc(title(r))}</h2><p>${esc(caption(r))}</p></div>${iconBtn('edit','edit','Edit tracker')}</div>
  <div class="big">${fmt(r.used,r.unit)}</div><p>${old?'Previous window · ':''}${r.balance?'Available balance':r.unit==='percent'?'Used':(r.unit==='USD'||r.unit==='CNY'?'Spent':units[r.unit]+' used')}</p>
  ${meter(r)}
  ${capped(r)?data(apiTokens(r.p)?'Personal budget':'Limit',fmt(r.limit,r.unit))+data(rest<0?'Over limit':'Remaining',fmt(Math.abs(rest),r.unit)):r.balance?'':data('Limit','Not set')}
- ${r.next?data(old?'Window ended':'Next reset',stamp(r.next))+data(cycles[r.cycle]+(r.live?' · UTC':''),countdown(r.next)).replace('<b>',old?'<b>':'<b data-count="'+r.next+'">'):data('Reset','None')}
- ${r.live?r.extra.map(x=>data(x[0],x[1])).join(''):''}
+ ${r.next?data(old?'Window ended':'Next reset',stamp(r.next))+data(cycles[r.cycle]+(r.live&&!feed?' · UTC':''),countdown(r.next)).replace('<b>',old?'<b>':'<b data-count="'+r.next+'">'):data('Reset','None')}
+ ${feed?data('Auto-sync host',feedHost(r.feedUrl)):''}
+ ${r.live&&r.extra&&r.extra.length?r.extra.map(x=>data(x[0],x[1])).join(''):''}
  ${data(r.live?'Last synced':r.reset?'Estimated reset':'Last entry',stamp(r.updated))}</div>`+
  (r.error?note(r.error):old?note('This window has ended. Refresh to check the new usage.'):n>=100?note('You reached the tracked limit.'):n>=80?note('You have used '+pct(r)+' of this limit.'):'')+
- (r.live?button('sync',busy.has(r.id)?'Refreshing…':'Refresh now','refresh')+note(providers[r.p][2]):button('log','Update usage','plus')+
- note(r.reset?'The schedule reset this local counter. Check your provider and enter the latest usage.':'Manual tracker. Use your provider’s usage screen for current values.'))+
+ (r.live?button('sync',busy.has(r.id)?'Refreshing…':'Refresh now','refresh')+note(feed?'Auto-synced subscription. Checks your HTTPS JSON endpoint every 5 minutes while open and on resume.':providers[r.p][2]):button('log','Update usage','plus')+(!demo?button('smartImportFor','Smart paste / import','clip','secondary',r.id):'')+
+ note(r.reset?'The schedule reset this local counter. Check your provider, share/paste usage text, or enable Auto-sync URL in Edit.':'Tap Smart paste or Share text from your provider to auto-fill usage and reset time, or configure an Auto-sync URL in Edit.'))+
  (apiTokens(r.p)?button('rates','View model rate limits','history','secondary'):'')+dashboard(r.p)+
  `<h2 class="rule">Recent changes</h2>${events(state.history.filter(e=>e.id===r.id).slice(0,5))}`+
- button('remove',r.live?'Disconnect account':'Remove tracker','','danger');
+ button('remove',r.live&&!feed?'Disconnect account':'Remove tracker','','danger');
 }
 function logForm(r){
  return bar('Update usage')+`<div class="box">${profile(r.p,caption(r))}${data('Current',summary(r))}${dashboard(r.p)}</div>`+
  select('mode','Update method',Object.assign({used:'Set total used'},capped(r)?{left:'Set remaining'}:{},{add:'Add to current usage'}),'used')+
  input('used',units[r.unit],'',r.unit==='percent'?'e.g. 45':'0','inputmode="decimal" maxlength="80"')+
- (r.unit==='percent'?'<p class="hint">You can paste “45% used” or “55% left”.</p>':'')+button('saveLog','Save usage','check','primary spaced')+button('edit','Edit limit or reset','edit','secondary');
+ (r.unit==='percent'?'<p class="hint">You can paste “45% used” or “55% left”.</p>':'')+button('saveLog','Save usage','check','primary spaced')+(!demo?button('smartImportFor','Smart paste / import','clip','secondary',r.id):'')+button('edit','Edit limit, reset, or auto-sync','edit','secondary');
+}
+function importPreviewHtml(){
+ const entries=importState.entries;
+ if(!entries.length){
+  return importState.text.trim()?note('No usage percentage, ratio, or currency amount found yet. Include text like "74% left · resets in 2h 15m", "142 / 300 requests", or "$12 / $20".'):
+  '<p class="hint">Tip: From any browser or app, select your usage text and choose <b>Share → QuotaNest</b>, or copy it and tap <b>Paste from clipboard</b>.</p>';
+ }
+ const subs=db.rows.filter(r=>!linked.includes(r.p));
+ const provEntries=Object.fromEntries(personal.map(k=>[k,providers[k][0]]));
+ return `<div class="title"><h2>Detected reading${entries.length===1?'':'s'} (${entries.length})</h2></div>`+
+  entries.map((e,i)=>{
+   const c=importState.choices[i]||{target:'new',provider:e.p||'custom',label:e.label||''};
+   const showProv=c.target==='new'?c.provider:(subs.find(x=>x.id===c.target)?.p||e.p||'custom');
+   const sum=e.unit==='percent'?`${num(e.used)}% used (${num(+(100-e.used).toFixed(5))}% left)`:`${fmt(e.used,e.unit)}${e.limit!=null?' / '+fmt(e.limit,e.unit):''}${['USD','CNY'].includes(e.unit)?'':' '+e.unit}`;
+   const targetOpts=subs.map(x=>`<option value="${x.id}" ${c.target===x.id?'selected':''}>Update: ${esc(full(x))}</option>`).join('')+
+    `<option value="new" ${c.target==='new'?'selected':''}>Create new tracker</option>`;
+   return `<div class="box"><div class="row">${logo(showProv)}<div class="grow"><h3>${esc(e.label||providers[showProv][0])}</h3><p>${esc(sum)}</p></div><span class="tag">${esc(e.raw)}</span></div>`+
+    data('Reset',e.next?`${stamp(e.next)} (${countdown(e.next)})`:'Keep existing / None')+
+    `<label for="impT${i}">Apply to</label><select id="impT${i}" data-imp-target="${i}">${targetOpts}</select>`+
+    (c.target==='new'?`<label for="impP${i}">Provider</label><select id="impP${i}" data-imp-prov="${i}">${Object.entries(provEntries).map(([k,l])=>`<option value="${k}" ${c.provider===k?'selected':''}>${esc(l)}</option>`).join('')}</select>`+
+     `<label for="impL${i}">${c.provider==='custom'?'Provider name':'Limit label'}</label><input id="impL${i}" data-imp-label="${i}" value="${esc(c.label)}" placeholder="${c.provider==='custom'?'e.g. My AI':'e.g. 5-hour limit or Weekly'}" maxlength="40">`:'')+
+    `</div>`;
+  }).join('')+
+  button('applyImport',entries.length>1?`Apply ${entries.length} updates`:'Apply update','check','primary spaced');
+}
+function importPage(){
+ return bar('Smart import')+
+  `<div class="box"><p>Share or paste usage text from ChatGPT, Codex <code>/status</code>, Claude, Gemini, GitHub Copilot, or Cursor. QuotaNest extracts usage and reset times automatically.</p>${button('pasteClip','Paste from clipboard','clip','secondary extra')}</div>`+
+  `<label for="importText">Usage text</label><textarea id="importText" placeholder="e.g. 5-hour limit: 64% left (resets in 2h 15m)&#10;Weekly: 82% left (resets Jan 3 at 09:00)">${esc(importState.text)}</textarea>`+
+  `<div id="importPreview">${importPreviewHtml()}</div>`;
 }
 function help(){
  return bar('About QuotaNest')+heading('Usage and privacy')+
- [['Subscriptions','Check your provider’s usage page, then enter the amount used or remaining. Add more than one tracker for different windows. These counters are local estimates. They do not read other apps.'],
+ [['Subscriptions','Track consumer plans three ways: enter values manually, share or paste usage text from your provider for instant Smart Import, or connect an optional HTTPS JSON auto-sync endpoint to refresh automatically every 5 minutes while open.'],
  ['API connections','Usage is checked on connection, when you refresh, and about every 5 minutes while open. Reports may lag. QuotaNest does not send prompts. An API account is separate from a chat plan.'],
- ['Limits and resets','API token budgets restart at the start of each UTC month. OpenRouter uses the key’s own cycle. Manual schedules follow the device clock. A fixed 5-hour timer is an estimate, not a rolling window.'],
- ['Data on this phone','Account labels, reports and up to 240 changes are kept in private app storage. Saved API keys are encrypted using Android Keystore. Disconnect to erase a key and its tracker history. Revoke the key at the provider to invalidate it.'],
- ['Version 1.0','Independent tracker. No affiliation with the listed providers.']].map(([k,v])=>`<div class="box"><h3>${k}</h3><p class="extra">${v}</p></div>`).join('');
+ ['Limits and resets','API token budgets restart at the start of each UTC month. OpenRouter uses the key’s own cycle. Manual and smart-imported schedules follow the device clock. Auto-sync endpoints report their own reset timestamp.'],
+ ['Data on this phone','Account labels, reports and up to 240 changes are kept in private app storage. Saved API keys and auto-sync Bearer tokens are encrypted using Android Keystore. Remove a tracker to erase its saved credential and local history.'],
+ ['Version 1.1','Independent tracker. No affiliation with the listed providers.']].map(([k,v])=>`<div class="box"><h3>${k}</h3><p class="extra">${v}</p></div>`).join('');
 }
 function render(reset=true){
  const r=active(),root=['home','clock','history'].includes(screen);
@@ -176,12 +223,13 @@ function render(reset=true){
  case 'detail':content=detail(r);break;
  case 'rates':content=ratePage(r);break;
  case 'log':content=logForm(r);break;
+ case 'import':content=importPage();break;
  case 'help':content=help();break;
  case 'picker':content=picker();break;
- case 'edit':content=r.live?apiForm(r):manualForm(r);break;
+ case 'edit':content=linked.includes(r.p)?apiForm(r):manualForm(r);break;
  case 'api':content=apiForm();break;
  case 'manual':content=manualForm();break;
- case 'remove':content=bar('Confirm removal')+heading('Remove '+title(r)+'?',r.live?'This erases the saved key and local tracker history. Revoke the key separately at the provider.':'This erases the tracker and its local history.')+button('delete','Remove from phone','','danger')+button('back','Keep tracker','','secondary');break;
+ case 'remove':content=bar('Confirm removal')+heading('Remove '+title(r)+'?',r.live&&!isFeed(r)?'This erases the saved key and local tracker history. Revoke the key separately at the provider.':isFeed(r)&&r.hasToken?'This erases the tracker, its saved Bearer token, and local history.':'This erases the tracker and its local history.')+button('delete','Remove from phone','','danger')+button('back','Keep tracker','','secondary');break;
  }
  $('app').className=root?'main':'';
  $('app').innerHTML=root?header()+content+nav():content;
@@ -192,6 +240,7 @@ function goBack(){
  if(pending){toast('Please wait for the connection check.');return true;}
  if(screen==='home'){if(demo){endDemo();return true;}return false;}
  if(['clock','history'].includes(screen))go('home');
+ else if(screen==='import')go(importState.targetId&&active()?'detail':tab);
  else if(['manual','api'].includes(screen))go('picker');
  else if(['edit','log','remove','rates'].includes(screen))go('detail');
  else go(tab);
@@ -226,7 +275,9 @@ function saveManual(r){
  used=readAmount($('used').value.trim()||'0',unit,mode,limit,0),
  cycle=$('cycle').value,next=cycle==='none'?0:new Date($('when').value).getTime();
  if(cycle!=='none'&&(!Number.isFinite(next)||next<=Date.now()))throw Error('Choose a future reset date and time.');
- const row={id:r?r.id:uid(),p,label,unit,limit,used,next,cycle,anchor:r&&r.next===next?r.anchor:new Date(next).getDate(),updated:Date.now(),live:false};
+ const wasFeed=r&&isFeed(r);
+ const row={id:r?r.id:uid(),p,label,unit,limit,used,next,cycle,anchor:r&&r.next===next?r.anchor:new Date(next).getDate(),updated:Date.now(),live:false,feedUrl:'',feedKey:'',hasToken:false,error:'',extra:[]};
+ if(wasFeed)Native.forget(r.id,r.p);
  if(r)Object.assign(r,row);else state.rows.push(row);
  record(row,r?'Edited tracker':'Added tracker');persist();go(r?'detail':'home');toast(r?'Changes saved':'Tracker added');
 }
@@ -241,12 +292,114 @@ function connect(r,oauth){
  const row=config(r);
  pending={row,editing:!!r};
  $('connectStatus').textContent='Waiting for a secure connection…';
- document.querySelectorAll('button,input').forEach(b=>b.disabled=true);
+ document.querySelectorAll('button,input,select').forEach(b=>b.disabled=true);
  Native.connect(row.id,row.p,oauth);
+}
+function connectFeed(r,forceTokenPrompt=false){
+ if(demo||pending)return;
+ if(r&&busy.has(r.id))throw Error('Wait for the current refresh to finish.');
+ const p=r?r.p:selected,label=$('label').value.trim(),feedUrl=$('feedUrl').value.trim(),feedKey=$('feedKey').value.trim();
+ const withToken=$('feedAuth').value==='bearer';
+ if(!label&&p==='custom')throw Error('Enter the name of your provider.');
+ if(!/^https:\/\/\S+$/i.test(feedUrl))throw Error('Enter a valid HTTPS endpoint URL without spaces.');
+ const row=Object.assign({},r||{id:uid(),p,unit:'percent',limit:100,used:0,cycle:'none',next:0},{
+  label,feedUrl,feedKey,hasToken:withToken,live:true,error:''
+ });
+ const keepToken=Boolean(withToken&&!forceTokenPrompt&&r&&r.hasToken);
+ pending={row,editing:!!r,keepToken};
+ $('connectStatus').textContent='Checking auto-sync endpoint…';
+ document.querySelectorAll('button,input,select').forEach(b=>b.disabled=true);
+ if(keepToken)Native.syncFeed(row.id,row.feedUrl,true);
+ else Native.connectFeed(row.id,row.feedUrl,withToken);
+}
+function defaultImportChoices(entries,targetId,fallback){
+ const subs=db.rows.filter(r=>!linked.includes(r.p));
+ const usedIds=new Set();
+ return entries.map((e,idx)=>{
+  let target='new';
+  if(targetId&&idx===0&&subs.some(x=>x.id===targetId)){
+   target=targetId;usedIds.add(targetId);
+  }else{
+   const p=e.p||fallback;
+   const lbl=(e.label||'').toLowerCase();
+   let hit=lbl&&subs.find(x=>!usedIds.has(x.id)&&(!p||x.p===p)&&String(x.label||'').toLowerCase()===lbl);
+   if(!hit&&p&&entries.length===1){
+    const sameProv=subs.filter(x=>!usedIds.has(x.id)&&x.p===p);
+    if(sameProv.length===1)hit=sameProv[0];
+   }
+   if(hit){target=hit.id;usedIds.add(hit.id);}
+  }
+  const prov=e.p||fallback||'custom';
+  return {target,provider:prov,label:e.label||(prov==='custom'?'Subscription':'')};
+ });
+}
+function openImport(text='',targetId='',fallback=''){
+ if(demo){demo=false;state=db;rollover();}
+ const parsed=parseSmartText(text,Date.now(),fallback||null);
+ importState={
+  text:String(text||''),targetId:targetId||'',fallback:fallback||'',
+  entries:parsed.entries,choices:defaultImportChoices(parsed.entries,targetId||'',fallback||parsed.provider||'')
+ };
+ go('import');
+}
+function reparseImport(text){
+ importState.text=String(text||'');
+ const parsed=parseSmartText(importState.text,Date.now(),importState.fallback||null);
+ importState.entries=parsed.entries;
+ importState.choices=defaultImportChoices(parsed.entries,importState.targetId,importState.fallback||parsed.provider||'');
+ const box=$('importPreview');
+ if(box)box.innerHTML=importPreviewHtml();
+}
+function applyImport(){
+ if(!importState.entries.length)throw Error('Paste or share usage text first.');
+ const now=Date.now();
+ let lastId='',updatedCount=0,createdCount=0;
+ importState.entries.forEach((e,i)=>{
+  const c=importState.choices[i]||{target:'new',provider:e.p||'custom',label:e.label||''};
+  const existing=c.target!=='new'?db.rows.find(x=>x.id===c.target):null;
+  if(existing){
+   existing.unit=e.unit;
+   existing.limit=e.limit;
+   existing.used=e.used;
+   if(e.next>now){
+    existing.next=e.next;
+    existing.cycle=e.cycle!=='none'?e.cycle:(existing.cycle!=='none'?existing.cycle:'once');
+    existing.anchor=new Date(e.next).getDate();
+   }
+   existing.updated=now;
+   existing.reset=false;
+   existing.error='';
+   record(existing,'Imported usage');
+   lastId=existing.id;updatedCount++;
+  }else{
+   const prov=personal.includes(c.provider)?c.provider:'custom';
+   const lbl=String(c.label||'').trim().slice(0,40)||(prov==='custom'?'Subscription':'');
+   const row={
+    id:uid(),p:prov,label:lbl,unit:e.unit,limit:e.limit,used:e.used,
+    next:e.next>now?e.next:0,cycle:e.next>now?(e.cycle!=='none'?e.cycle:'once'):'none',
+    anchor:e.next>now?new Date(e.next).getDate():1,updated:now,live:false
+   };
+   db.rows.push(row);
+   record(row,'Imported tracker');
+   lastId=row.id;createdCount++;
+  }
+ });
+ persist();
+ const total=updatedCount+createdCount;
+ if(total===1&&lastId){focusId=lastId;go('detail');}
+ else go('home');
+ toast(total===1?'Usage imported':`Imported ${total} readings`);
+}
+function onSharedText(text){
+ openImport(text,'','');
+ const n=importState.entries.length;
+ toast(n?`Found ${n} reading${n===1?'':'s'} from shared text`:'Shared text ready — review below');
 }
 function syncNow(r){
  if(!r||!r.live||busy.has(r.id)||demo||pending&&pending.row.id===r.id)return;
- busy.add(r.id);Native.sync(r.id,r.p);
+ busy.add(r.id);
+ if(isFeed(r))Native.syncFeed(r.id,r.feedUrl,!!r.hasToken);
+ else Native.sync(r.id,r.p);
 }
 function syncAll(force=false){
  if(demo||pending)return;
@@ -264,20 +417,23 @@ function received(id,raw,error){
  if(!r)return;
  let fresh;
  if(!error){
-  try{fresh=parseReport(r,JSON.parse(raw),Date.now());}
-  catch(e){error='Report format not recognized. Last reading kept.';}
+  try{fresh=isFeed(r)?parseFeedReport(r,JSON.parse(raw),Date.now()):parseReport(r,JSON.parse(raw),Date.now());}
+  catch(e){error=isFeed(r)&&e&&e.message?e.message:'Report format not recognized. Last reading kept.';}
  }
  if(adding){
-  const editing=pending.editing;pending=null;
-  document.querySelectorAll('button,input').forEach(b=>b.disabled=false);
-  if(!error&&!Native.accept(id,r.p))error='Could not save the encrypted key.';
+  const editing=pending.editing,keepToken=pending.keepToken;pending=null;
+  document.querySelectorAll('button,input,select').forEach(b=>b.disabled=false);
+  if(!error){
+   const accepted=isFeed(r)?(keepToken||Native.acceptFeed(id,!!r.hasToken)):Native.accept(id,r.p);
+   if(!accepted)error='Could not save the encrypted credential.';
+  }
   if(error){
-   $('connectStatus').textContent=error==='cancel'?'':error;
+   const st=$('connectStatus');if(st)st.textContent=error==='cancel'?'':error;
    if(error!=='cancel')toast(error);
    return;
   }
   if(editing)Object.assign(active(),fresh);else db.rows.push(fresh);
-  record(fresh,editing?'Reconnected':'Connected');persist();go(editing?'detail':'home');toast('Account connected');
+  record(fresh,editing?'Reconnected':isFeed(r)?'Auto-sync connected':'Connected');persist();go(editing?'detail':'home');toast(isFeed(r)?'Auto-sync connected':'Account connected');
  }else{
   r.lastAttempt=Date.now();
   if(error)r.error=error;
@@ -300,12 +456,32 @@ document.addEventListener('click',e=>{
    case 'exit':endDemo();break;
    case 'add':group='manual';go('picker');break;
    case 'group':group=v;render();break;
+   case 'subMode':subMode=v;render(false);break;
    case 'tab':go(v);break;
-   case 'manual':case 'api':selected=v;group=a;focusId='';go(a);break;
+   case 'manual':selected=v;group='manual';subMode='manual';focusId='';go('manual');break;
+   case 'api':selected=v;group='api';focusId='';go('api');break;
    case 'detail':focusId=v;go('detail');break;
    case 'open':Native.open(v);break;
-   case 'edit':case 'log':case 'remove':go(a);break;
+   case 'edit':subMode=isFeed(r)?'feed':'manual';go('edit');break;
+   case 'log':case 'remove':go(a);break;
+   case 'smartImport':openImport('','',screen==='manual'||screen==='edit'?(r?r.p:selected):'');break;
+   case 'smartImportFor':{
+    const target=db.rows.find(x=>x.id===v)||r;
+    openImport('',target?target.id:'',target?target.p:'');
+    break;
+   }
+   case 'pasteClip':{
+    const clip=Native.readClipboard?Native.readClipboard():'';
+    if(!clip||!clip.trim()){toast('Clipboard is empty. Copy usage text first or type below.');break;}
+    const ta=$('importText');if(ta)ta.value=clip;
+    reparseImport(clip);
+    toast(importState.entries.length?`Found ${importState.entries.length} reading${importState.entries.length===1?'':'s'}`:'Pasted text — check format');
+    break;
+   }
+   case 'applyImport':applyImport();break;
    case 'saveManual':saveManual(screen==='edit'?r:null);break;
+   case 'connectFeed':case 'saveFeed':connectFeed(screen==='edit'?r:null,false);break;
+   case 'replaceFeedToken':connectFeed(r,true);break;
    case 'saveLog':{
     if(advance(r,Date.now())){record(r,'Scheduled reset');persist();go('detail');toast('Window reset. Check the current amount.');break;}
     r.used=readAmount($('used').value,r.unit,$('mode').value,r.limit,r.used);
@@ -318,13 +494,36 @@ document.addEventListener('click',e=>{
    case 'sync':syncNow(r);render(false);break;
    case 'refresh':syncAll(true);break;
    case 'delete':
-    if(r.live)Native.forget(r.id,r.p);
+    if(r.live||isFeed(r))Native.forget(r.id,r.p);
     state.rows=state.rows.filter(x=>x.id!==r.id);state.history=state.history.filter(x=>x.id!==r.id);
     persist();if(demo&&!state.rows.length)endDemo();else go('home');toast('Tracker removed');break;
   }
  }catch(ex){toast(ex.message||'Check your entry and try again.');}
 });
+document.addEventListener('input',e=>{
+ if(e.target.id==='importText'){reparseImport(e.target.value);return;}
+ if(e.target.dataset.impLabel!=null){
+  const idx=Number(e.target.dataset.impLabel);
+  if(importState.choices[idx])importState.choices[idx].label=e.target.value;
+ }
+});
 document.addEventListener('change',e=>{
+ if(e.target.dataset.impTarget!=null){
+  const idx=Number(e.target.dataset.impTarget);
+  if(importState.choices[idx]){
+   importState.choices[idx].target=e.target.value;
+   const box=$('importPreview');if(box)box.innerHTML=importPreviewHtml();
+  }
+  return;
+ }
+ if(e.target.dataset.impProv!=null){
+  const idx=Number(e.target.dataset.impProv);
+  if(importState.choices[idx]){
+   importState.choices[idx].provider=e.target.value;
+   const box=$('importPreview');if(box)box.innerHTML=importPreviewHtml();
+  }
+  return;
+ }
  if(e.target.id==='unit'){
   $('limits').hidden=e.target.value==='percent';$('pctHint').hidden=e.target.value!=='percent';
   $('used').value='';$('limit').value='';
@@ -344,7 +543,7 @@ document.addEventListener('change',e=>{
 });
 function tick(){
  if(document.hidden)return;
- if(!['log','edit'].includes(screen)&&rollover())refreshView();
+ if(!['log','edit','import'].includes(screen)&&rollover())refreshView();
  let due=false;
  document.querySelectorAll('[data-count]').forEach(x=>{
    let t=Number(x.dataset.count);if(t<=Date.now())due=true;
