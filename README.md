@@ -57,7 +57,9 @@ bash build.sh
 unset STOREPASS
 ```
 
-The build writes the signed APK to out/QuotaNest.apk. To verify calculations and browser interactions with fixture data, run these commands from the project directory. The UI test uses the Python Playwright package and a Chromium executable.
+The build writes the signed APK to `out/QuotaNest.apk`. GitHub Actions (`.github/workflows/build-apk.yml`) also builds `QuotaNest.apk` automatically on pushes to `main` (downloadable under the workflow run's **Artifacts**) and attaches it to **GitHub Releases** on `v*` tags. To sign CI builds with your own persistent key (enabling in-place Android updates), add `KEYSTORE_BASE64` (base64-encoded `.p12` file) and `KEYSTORE_PASSWORD` in your repository's **Settings → Secrets and variables → Actions**.
+
+To verify calculations and browser interactions with fixture data, run these commands from the project directory. The UI test uses the Python Playwright package and a Chromium executable.
 
 ```bash
 TZ=Asia/Manila node tests/model.cjs
