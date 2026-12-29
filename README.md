@@ -1,10 +1,10 @@
-# QuotaNest 1.0
+# QuotaNest
 
-A small Android usage dashboard with a native Java host, an offline interface and direct HTTPS requests. The app requires Android 8.0 or newer with an up-to-date Android System WebView. Only the Internet permission is requested.
+An offline-first Android AI usage dashboard built with Flutter, a native Java `FlutterActivity` host, Android Keystore encryption, and direct HTTPS requests. Zero third-party Dart packages are required. Android 8.0 or newer is required, and only the `INTERNET` permission is requested.
 
 ## First use
 
-Open **Try demo** for a temporary dashboard. Exit the demo to start your own data. Add a subscription or an API connection. Select a card to edit, disconnect or record a new reading.
+Open **Try demo** for a temporary dashboard. Exit the demo to start your own data. Add a subscription or an API connection. Select a card to edit, disconnect or record a new reading. Use the top-right icons for Smart Import, manual refresh, dark mode, and privacy details.
 
 ### Subscriptions
 
@@ -39,33 +39,34 @@ Monthly token budgets are optional personal targets. They have no effect on prov
 
 ## Privacy and keys
 
-No app server, tracking SDK, password entry or session-cookie import is used. Only use API keys or auto-sync endpoints you are authorized to use on this device. Admin credentials have broad privileges. Do not send them in chat or enter them as tracker labels. Enter them only in the Android credential dialog on a trusted phone. The app stores each API key and optional auto-sync Bearer token with AES-GCM using Android Keystore. Auto-sync endpoints require HTTPS. Ordinary usage and up to 240 history entries live in private app preferences. Android backup is disabled. Removing a connection or tracker erases its local credential and tracker history. Revoke unwanted keys on the provider site. Clearing app storage or uninstalling removes local data.
+No app server, tracking SDK, password entry or session-cookie import is used. Only use API keys or auto-sync endpoints you are authorized to use on this device. Admin credentials have broad privileges. Do not send them in chat or enter them as tracker labels. Enter them only in the native `FLAG_SECURE` Android credential dialog on a trusted phone. The app stores each API key and optional auto-sync Bearer token with AES-GCM using Android Keystore (`quotanest-v1`). Auto-sync endpoints require HTTPS. Ordinary usage and up to 240 history entries live in private app preferences (`usage`). Android backup is disabled. Removing a connection or tracker erases its local credential and tracker history. Revoke unwanted keys on the provider site. Clearing app storage or uninstalling removes local data.
 
-## Build
+## Build and test
 
-Use Linux or WSL with a JDK 17 or 21, zip, Android SDK platform 35 and Build Tools 35.0.0. The optional ECJ variable may point to the Eclipse Java compiler JAR. Keep your own keystore and password private. The original signing key is excluded. A build signed with a different key cannot update the distributed APK in place.
+Use Flutter 3.35.7+, Java 21, and the Android SDK with platform 35 and build tools 35.0.0. Android 8.0 (API 26) or newer is required.
 
-```bash
-export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
-export ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
-export KEYSTORE="$HOME/quotanest.p12"
-read -rsp 'Signing password ' STOREPASS
-export STOREPASS
-# Only for the initial creation of your own keystore
-keytool -genkeypair -alias quotanest -keystore "$KEYSTORE" -storepass:env STOREPASS -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=QuotaNest"
-bash build.sh
-unset STOREPASS
+```sh
+flutter pub get
+dart analyze lib test
+flutter test --no-pub
+flutter build apk --release --no-pub
 ```
 
-The build writes the signed APK to `out/QuotaNest.apk`. GitHub Actions (`.github/workflows/build-apk.yml`) also builds `QuotaNest.apk` automatically on pushes to `main` (downloadable under the workflow run's **Artifacts**) and attaches it to **GitHub Releases** on `v*` tags. To sign CI builds with your own persistent key (enabling in-place Android updates), add `KEYSTORE_BASE64` (base64-encoded `.p12` file) and `KEYSTORE_PASSWORD` in your repository's **Settings → Secrets and variables → Actions**.
+The local output is `build/app/outputs/flutter-apk/app-release.apk`. Without a production keystore it uses the local Android debug signing identity for testing. Android updates require the same application ID (`app.quotanest.meter`) and signing identity, with an increasing build number.
 
-To verify calculations and browser interactions with fixture data, run these commands from the project directory. The UI test uses the Python Playwright package and a Chromium executable.
+Pushes to `main` and pull requests run `dart analyze`, `flutter test`, and upload a preview APK artifact (`QuotaNest-apk`). Tags beginning with `v` use the release secrets below and publish `QuotaNest.apk` through GitHub Actions (`.github/workflows/android.yml`).
 
-```bash
-TZ=Asia/Manila node tests/model.cjs
-TZ=America/New_York node tests/model.cjs
-CHROME=/usr/bin/chromium python3 tests/ui.py
-```
+- `QUOTANEST_KEYSTORE_BASE64` (or legacy `KEYSTORE_BASE64`) contains the base64 representation of a private Android keystore.
+- `QUOTANEST_STORE_PASSWORD` (or legacy `KEYSTORE_PASSWORD`), `QUOTANEST_KEY_PASSWORD` (optional for PKCS12), and `QUOTANEST_ALIAS` (defaults to `quotanest`) describe the signing key.
+- For a local production build set `QUOTANEST_KEYSTORE` to the absolute keystore path instead of supplying the base64 value.
+
+## Code map
+
+- `lib/model.dart` defines provider metadata, usage calculations, rollover rules, Smart Share/Paste parsing, JSON feed parsing, and `QuotaStore` backed by the `quotanest/native` `MethodChannel`.
+- `lib/art.dart` draws the QuotaNest brand mark, hero orbit illustration, and all 12 provider logos with `CustomPainter`.
+- `lib/main.dart`, `lib/detail.dart`, and `lib/forms.dart` implement the Material 3 light/dark dashboard, reset schedule, activity log, tracker details, rate limits, manual/auto-sync/API forms, and Smart Import flow.
+- `android/app/src/main/java/app/quotanest/meter/MainActivity.java` and `Provider.java` handle Android Keystore AES-GCM encryption, `FLAG_SECURE` credential dialogs, direct HTTPS requests, `SharedPreferences` storage, clipboard reads, and `ACTION_SEND` share intents.
+- `test/quotanest_test.dart` exercises the domain parsers, rollover math, and Flutter UI flows with a simulated `quotanest/native` method channel.
 
 ## Provider references
 
@@ -73,4 +74,3 @@ CHROME=/usr/bin/chromium python3 tests/ui.py
 - [Anthropic usage](https://platform.claude.com/docs/en/manage-claude/usage-cost-api) and [rate limits](https://platform.claude.com/docs/en/manage-claude/rate-limits-api)
 - [OpenRouter key limits](https://openrouter.ai/docs/api_reference/limits) and [OAuth](https://openrouter.ai/docs/guides/overview/auth/oauth)
 - [DeepSeek balance](https://api-docs.deepseek.com/api/get-user-balance/)
-

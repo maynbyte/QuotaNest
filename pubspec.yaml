@@ -1,0 +1,14 @@
+name: quotanest
+description: Offline-first Android AI usage dashboard with encrypted credentials and direct HTTPS requests.
+version: 1.1.0+2
+publish_to: none
+environment:
+  sdk: '>=3.9.0 <4.0.0'
+dependencies:
+  flutter:
+    sdk: flutter
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true

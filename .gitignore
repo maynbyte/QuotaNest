@@ -1,21 +1,22 @@
-# Build outputs
+.dart_tool/
+.packages
+.flutter-plugins*
+build/
 out/
-*.apk
-*.ap_
-*.dex
-*.class
-
-# Signing keystores and local secrets
-*.p12
+android/.gradle/
+android/local.properties
+android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
+android/app/.cxx/
+.idea/
+*.iml
 *.keystore
 *.jks
+*.p12
+*.apk
+*.aab
+*.pem
+key.properties
 .env
 .env.*
-
-# Python / tests
-__pycache__/
-*.py[cod]
-
-# OS / editor files
 .DS_Store
 Thumbs.db
